@@ -1,0 +1,15 @@
+{
+  "name": "battleship-happ",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "ui"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=battleship-ui",
+    "build": "npm run build --workspace=battleship-ui",
+    "lint": "npm run typecheck --workspace=battleship-ui",
+    "typecheck": "npm run typecheck --workspace=battleship-ui",
+    "preview": "npm run preview --workspace=battleship-ui"
+  }
+}

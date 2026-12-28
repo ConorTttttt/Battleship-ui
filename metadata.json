@@ -1,0 +1,5 @@
+{
+  "name": "Battleship",
+  "description": "Two-player commit-reveal Battleship game built for Holochain with cryptographic board verification.",
+  "requestFramePermissions": []
+}

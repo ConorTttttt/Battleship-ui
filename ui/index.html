@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Battleship</title>
+    <meta
+      name="description"
+      content="Two-player commit-reveal Battleship game built for Holochain with cryptographic board verification."
+    />
+    <meta property="og:title" content="Battleship" />
+    <meta
+      property="og:description"
+      content="Two-player commit-reveal Battleship game built for Holochain with cryptographic board verification."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      // Apply the theme before first paint so there is no flash of the wrong palette.
+      // Must match `src/theme.ts` exactly.
+      try {
+        var t = localStorage.getItem("battleship:theme");
+        if (t !== "light" && t !== "dark") {
+          t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        }
+        document.documentElement.dataset.theme = t;
+      } catch (_) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="zone left">
+        <span class="brand-lockup">
+          <svg
+            class="brand-mark"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9.25" stroke="currentColor" stroke-width="1.6" />
+            <circle cx="12" cy="12" r="4.5" stroke="currentColor" stroke-width="1.2" opacity="0.55" />
+            <path d="M12 2.5V6M12 18V21.5M2.5 12H6M18 12H21.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <circle cx="12" cy="12" r="1.75" fill="currentColor" />
+          </svg>
+          <strong class="brand-title">Battleship</strong>
+        </span>
+        <span class="header-sep" aria-hidden="true">/</span>
+        <span id="role-pills" class="role-meta"></span>
+      </div>
+      <div class="zone right">
+        <span class="peer" id="peer" title="Holochain peer transport status">
+          <span class="dot" id="live-dot"></span>
+          <span id="peer-text">connecting…</span>
+        </span>
+        <button
+          class="ghost tiny"
+          id="mock-toggle"
+          type="button"
+          title="Toggle interactive preview mode"
+        >
+          Preview
+        </button>
+        <button
+          class="ghost tiny icon-btn"
+          id="theme-toggle"
+          type="button"
+          title="Toggle light or dark theme"
+          aria-label="Toggle theme"
+        >
+          ☾
+        </button>
+        <span id="self-badge"></span>
+      </div>
+    </header>
+
+    <!-- Interactive Preview Bar (visible only in Mock Preview Mode) -->
+    <div class="preview-bar hidden" id="preview-bar" role="region" aria-label="Preview scenarios">
+      <div class="preview-bar-inner">
+        <span class="preview-label">Preview mode</span>
+        <div class="preview-tabs" role="group" aria-label="Preview game states">
+          <button type="button" class="preview-tab" data-scenario="active">Your Turn</button>
+          <button type="button" class="preview-tab" data-scenario="waiting">Waiting</button>
+          <button type="button" class="preview-tab" data-scenario="pending">Pending Shot</button>
+          <button type="button" class="preview-tab" data-scenario="setup">Setup</button>
+          <button type="button" class="preview-tab" data-scenario="reveal">Reveal</button>
+          <button type="button" class="preview-tab" data-scenario="lobby">Lobby</button>
+        </div>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <!-- 1. Lobby -->
+      <section class="panel lobby-panel" id="lobby">
+        <div class="lobby-header">
+          <div>
+            <h2>Naval Command Lobby</h2>
+            <p class="muted small">
+              Invite a peer by their Holochain agent key, or paste a game hash to join an active match.
+            </p>
+          </div>
+        </div>
+        <div class="empty-hero" id="lobby-hero">
+          <strong>No active deployments</strong>
+          <span class="muted">
+            Start a new commit-reveal match below. Ship coordinates never leave your device until reveal.
+          </span>
+        </div>
+        <div class="lobby-forms">
+          <div class="field">
+            <label for="guest-key">Opponent agent key</label>
+            <div class="row">
+              <input id="guest-key" class="grow mono" placeholder="uhCAk…" />
+              <span id="guest-preview" class="identicon-slot" aria-hidden="true"></span>
+              <button id="invite" class="primary" type="button">Invite</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="invite-hash">Game hash to join</label>
+            <div class="row">
+              <input id="invite-hash" class="grow mono" placeholder="uhCkk…" />
+              <button id="join" class="secondary" type="button">Join game</button>
+            </div>
+          </div>
+        </div>
+        <div id="my-games" class="stack tight"></div>
+      </section>
+
+      <div class="lobby-split" id="lobby-split">
+        <!-- Friends (local, this device) -->
+        <section class="panel" id="friends-panel">
+          <div class="panel-head">
+            <h3>Friends</h3>
+            <span class="faint small">Saved on this device</span>
+          </div>
+          <div id="friends-list" class="friends-grid"></div>
+          <div class="field" style="margin-top:0.85rem">
+            <label for="friend-key">Add a friend by agent key</label>
+            <div class="row">
+              <input id="friend-key" class="grow mono" placeholder="uhCAk…" />
+              <input id="friend-name" placeholder="Callsign" style="max-width:9.5rem" />
+              <button id="friend-add" type="button">Add</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Game history -->
+        <section class="panel" id="history-panel">
+          <div class="panel-head">
+            <h3>Game history</h3>
+            <span class="faint small">Source chain record</span>
+          </div>
+          <div id="history-list" class="stack tight"></div>
+        </section>
+      </div>
+
+      <!-- 2. Setup -->
+      <section class="panel hidden" id="setup">
+        <div class="setup-top">
+          <div>
+            <h2>Position your fleet</h2>
+            <p class="muted small">
+              Click a vessel to pick it up, move across the chart, and click to drop. Press <kbd>R</kbd> or right-click to rotate.
+            </p>
+          </div>
+          <div id="setup-status" class="row wrap"></div>
+        </div>
+        <div class="setup-grid">
+          <div class="board-card primary setup-board-card">
+            <div class="board-card-head">
+              <h4>Deployment Grid</h4>
+              <span class="board-meta">10×10 Sector</span>
+            </div>
+            <div class="board-frame">
+              <canvas id="setup-board" data-testid="setup-board"></canvas>
+            </div>
+          </div>
+          <div class="setup-controls-card">
+            <h4>Fleet Orders</h4>
+            <p class="muted small">
+              Only the SHA-256 commitment hash of your layout is published to the DHT. Your coordinates stay private in this browser until post-game reveal.
+            </p>
+            <div class="setup-actions">
+              <button id="rotate" type="button">Rotate <kbd>R</kbd></button>
+              <button id="shuffle" type="button">Shuffle</button>
+              <button id="commit" class="primary" type="button">Lock in board</button>
+            </div>
+            <div class="setup-hint-line" id="setup-hint"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3–5. Play -->
+      <section class="play-shell hidden" id="play">
+        <div class="play-meta-bar">
+          <div class="play-title-group">
+            <h2 id="play-title">Combat Sector</h2>
+            <div id="opponent-line" class="opponent-inline"></div>
+          </div>
+          <div class="play-actions">
+            <button id="reveal" class="primary hidden" type="button">Reveal my board</button>
+            <button id="verify" class="secondary hidden" type="button">Verify game</button>
+            <button id="new-game" class="ghost hidden" type="button">← New game</button>
+          </div>
+        </div>
+
+        <!-- Prominent Centered Turn Status Bar above both boards -->
+        <div
+          id="target-hint"
+          class="turn-banner"
+          role="status"
+          aria-live="polite"
+          data-testid="turn-banner"
+        ></div>
+
+        <!-- Balanced Two-Board Tactical Deck -->
+        <div class="boards">
+          <div class="board-card primary">
+            <div class="board-card-head">
+              <h4>Target Grid</h4>
+              <div class="board-meta" id="target-meta" data-testid="target-meta"></div>
+            </div>
+            <div class="board-stage">
+              <div class="board-frame" id="target-frame">
+                <canvas id="target-board" data-testid="target-board"></canvas>
+              </div>
+            </div>
+            <!-- Compact Single-Row Enemy Fleet Tracker -->
+            <div
+              id="enemy-fleet-tracker"
+              class="enemy-tracker"
+              aria-label="Enemy fleet status"
+              data-testid="enemy-fleet-tracker"
+            ></div>
+            <div class="legend" aria-label="Grid marker legend">
+              <span>
+                <svg class="legend-glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6" fill="var(--danger)" />
+                  <path d="M5.6 5.6L10.4 10.4M10.4 5.6L5.6 10.4" stroke="#fff5f5" stroke-width="1.65" stroke-linecap="round" />
+                </svg>
+                Hit
+              </span>
+              <span>
+                <svg class="legend-glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.5" />
+                  <circle cx="8" cy="8" r="1.75" fill="currentColor" />
+                </svg>
+                Miss
+              </span>
+              <span>
+                <svg class="legend-glyph legend-glyph-pending" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <circle class="mk-pulse-ring" cx="8" cy="8" r="5.6" fill="none" stroke="var(--warn)" stroke-width="1.5" />
+                  <circle cx="8" cy="8" r="2.5" fill="var(--warn)" />
+                </svg>
+                Awaiting answer
+              </span>
+            </div>
+          </div>
+
+          <div class="board-card secondary">
+            <div class="board-card-head">
+              <h4>Your Fleet</h4>
+              <div class="board-meta" id="fleet-meta" data-testid="fleet-meta"></div>
+            </div>
+            <div class="board-stage">
+              <div class="board-frame" id="fleet-frame">
+                <canvas id="my-board" data-testid="my-board"></canvas>
+              </div>
+            </div>
+            <!-- Visual Ship Status Roster -->
+            <div
+              id="fleet-status"
+              class="fleet-roster"
+              aria-label="Your fleet vessel status"
+              data-testid="fleet-roster"
+            ></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Verification report -->
+      <section class="panel hidden" id="verification"></section>
+
+      <!-- Tactical Combat Log Drawer -->
+      <section class="panel activity-drawer" id="activity">
+        <button
+          class="activity-head"
+          id="activity-toggle"
+          type="button"
+          aria-expanded="true"
+          aria-controls="log"
+        >
+          <span class="activity-title-group">
+            <span class="activity-title">Combat Log</span>
+            <span class="activity-count" id="log-count"></span>
+          </span>
+          <span class="activity-toggle-hint">
+            <span id="activity-caret" aria-hidden="true">▾</span>
+          </span>
+        </button>
+        <div id="log" class="combat-log" role="log" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
