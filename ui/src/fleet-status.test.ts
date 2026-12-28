@@ -4,9 +4,11 @@ import {
   classifyLogMessage,
   computeEnemyFleetTracker,
   computeFleetStatus,
+  computeMatchSummary,
   findSunkShipAt,
   formatTurnLabel,
   shipSilhouetteSvg,
+  stepGridCoord,
   summarizeShots,
   upsertCombatLog,
   type CombatLogEntry,
@@ -134,3 +136,79 @@ test('shipSilhouetteSvg returns scaled SVG markup for standard and compact modes
   assert.ok(carrier.includes('<svg') && carrier.includes('width="63"'));
   assert.ok(destroyerCompact.includes('<svg') && destroyerCompact.includes('height="12"'));
 });
+
+test('computeMatchSummary calculates accuracy, remaining ships, and total turns', () => {
+  const myShots = new Map<string, boolean | null>([
+    ['A0', true],
+    ['A1', true],
+    ['A2', true],
+    ['A3', true],
+    ['A4', true],
+    ['C1', true],
+    ['D1', true],
+    ['E1', true],
+    ['F1', true],
+    ['F4', true],
+    ['F5', true],
+    ['F6', true],
+    ['H2', true],
+    ['H3', true],
+    ['H4', true],
+    ['I8', true],
+    ['J8', true],
+    ['B5', false],
+    ['D8', false],
+    ['G9', false],
+  ]);
+  const theirShots = new Map<string, boolean | null>([
+    ['I8', true],
+    ['J8', true],
+    ['A0', false],
+    ['B2', false],
+    ['E5', null], // pending shot should not inflate resolved denominator
+  ]);
+
+  const summary = computeMatchSummary({
+    myShots,
+    theirShots,
+    myShips: SAMPLE_FLEET,
+    opponentShips: SAMPLE_FLEET,
+    nextTurn: 41,
+  });
+
+  assert.equal(summary.totalTurns, 41);
+  assert.equal(summary.me.hits, 17);
+  assert.equal(summary.me.shots, 20);
+  assert.equal(summary.me.accuracyPct, 85);
+  assert.equal(summary.me.shipsRemaining, 4);
+
+  assert.equal(summary.opponent.hits, 2);
+  assert.equal(summary.opponent.shots, 4);
+  assert.equal(summary.opponent.accuracyPct, 50);
+  assert.equal(summary.opponent.shipsRemaining, 0);
+
+  // Unrevealed opponent fleet reports null remaining ships
+  const unrevealed = computeMatchSummary({
+    myShots: new Map(),
+    theirShots: new Map(),
+    myShips: SAMPLE_FLEET,
+    opponentShips: [],
+    nextTurn: 0,
+  });
+  assert.equal(unrevealed.me.accuracyPct, 0);
+  assert.equal(unrevealed.opponent.shipsRemaining, null);
+});
+
+test('stepGridCoord navigates with Arrow keys and clamps strictly to A0–J9', () => {
+  assert.deepEqual(stepGridCoord(null, 'ArrowRight'), { row: 0, col: 1 });
+  assert.deepEqual(stepGridCoord(null, 'ArrowDown'), { row: 1, col: 0 });
+  assert.deepEqual(stepGridCoord({ row: 0, col: 0 }, 'ArrowUp'), { row: 0, col: 0 });
+  assert.deepEqual(stepGridCoord({ row: 0, col: 0 }, 'ArrowLeft'), { row: 0, col: 0 });
+  assert.deepEqual(stepGridCoord({ row: 9, col: 9 }, 'ArrowDown'), { row: 9, col: 9 });
+  assert.deepEqual(stepGridCoord({ row: 9, col: 9 }, 'ArrowRight'), { row: 9, col: 9 });
+  assert.deepEqual(stepGridCoord({ row: 4, col: 5 }, 'ArrowUp'), { row: 3, col: 5 });
+  assert.deepEqual(stepGridCoord({ row: 4, col: 5 }, 'ArrowLeft'), { row: 4, col: 4 });
+  assert.equal(stepGridCoord({ row: 4, col: 5 }, 'Enter'), null);
+  assert.equal(stepGridCoord({ row: 4, col: 5 }, ' '), null);
+});
+

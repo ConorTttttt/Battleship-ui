@@ -70,6 +70,15 @@
         </button>
         <button
           class="ghost tiny icon-btn"
+          id="sound-toggle"
+          type="button"
+          title="Mute sound effects"
+          aria-label="Mute sound effects"
+          aria-pressed="false"
+          data-testid="sound-toggle"
+        ></button>
+        <button
+          class="ghost tiny icon-btn"
           id="theme-toggle"
           type="button"
           title="Toggle light or dark theme"
@@ -206,8 +215,7 @@
           </div>
           <div class="play-actions">
             <button id="reveal" class="primary hidden" type="button">Reveal my board</button>
-            <button id="verify" class="secondary hidden" type="button">Verify game</button>
-            <button id="new-game" class="ghost hidden" type="button">← New game</button>
+            <button id="verify" class="secondary hidden" type="button">Audit details</button>
           </div>
         </div>
 
@@ -220,16 +228,60 @@
           data-testid="turn-banner"
         ></div>
 
+        <!-- Post-Game Reveal, Anti-Cheat Verification & Rematch Panel -->
+        <div
+          id="postgame-summary"
+          class="postgame-summary hidden"
+          data-testid="postgame-summary"
+        >
+          <div class="postgame-top">
+            <div
+              id="verify-badge"
+              class="verify-badge"
+              data-testid="verify-badge"
+            ></div>
+            <div class="postgame-actions">
+              <button
+                id="rematch"
+                class="primary hidden"
+                type="button"
+                data-testid="rematch-btn"
+              >
+                Rematch
+              </button>
+              <button
+                id="new-game"
+                class="secondary hidden"
+                type="button"
+                data-testid="back-to-lobby-btn"
+              >
+                Back to Lobby
+              </button>
+            </div>
+          </div>
+          <div
+            id="match-stats"
+            class="match-stats"
+            data-testid="match-stats"
+          ></div>
+        </div>
+
         <!-- Balanced Two-Board Tactical Deck -->
-        <div class="boards">
+        <div class="boards" id="boards">
           <div class="board-card primary">
             <div class="board-card-head">
-              <h4>Target Grid</h4>
+              <h4 id="target-card-title">Target Grid</h4>
               <div class="board-meta" id="target-meta" data-testid="target-meta"></div>
             </div>
             <div class="board-stage">
               <div class="board-frame" id="target-frame">
-                <canvas id="target-board" data-testid="target-board"></canvas>
+                <canvas
+                  id="target-board"
+                  data-testid="target-board"
+                  tabindex="0"
+                  role="grid"
+                  aria-label="Target grid"
+                ></canvas>
               </div>
             </div>
             <!-- Compact Single-Row Enemy Fleet Tracker -->
@@ -262,6 +314,8 @@
                 Awaiting answer
               </span>
             </div>
+            <div id="target-kbd-hint" class="kbd-hint" aria-hidden="true"></div>
+            <span id="target-sr-status" class="sr-only" aria-live="polite"></span>
           </div>
 
           <div class="board-card secondary">

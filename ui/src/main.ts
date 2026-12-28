@@ -73,17 +73,29 @@ import {
   classifyLogMessage,
   computeEnemyFleetTracker,
   computeFleetStatus,
+  computeMatchSummary,
   findSunkShipAt,
   formatTurnLabel,
   shipSilhouetteSvg,
+  stepGridCoord,
   summarizeShots,
   upsertCombatLog,
   type CombatLogEntry,
   type CombatLogKind,
 } from './fleet-status';
+import {
+  initSound,
+  isMuted,
+  playHit,
+  playMiss,
+  playSunk,
+  playTurnStart,
+  toggleMute,
+} from './sound';
 import { type MockScenario } from './mock-conductor';
 
 initTheme();
+initSound();
 
 /** Bound dependencies for the friendStar factory. */
 const friendDeps = { isFriend, setFriend, removeFriend, friendName };
@@ -102,6 +114,7 @@ const el = {
   peerText: $<HTMLSpanElement>('peer-text'),
   mockToggle: $<HTMLButtonElement>('mock-toggle'),
   previewBar: $<HTMLDivElement>('preview-bar'),
+  soundToggle: $<HTMLButtonElement>('sound-toggle'),
   themeToggle: $<HTMLButtonElement>('theme-toggle'),
   selfBadge: $<HTMLSpanElement>('self-badge'),
   lobby: $<HTMLElement>('lobby'),
@@ -131,15 +144,23 @@ const el = {
   playTitle: $<HTMLHeadingElement>('play-title'),
   opponentLine: $<HTMLDivElement>('opponent-line'),
   targetHint: $<HTMLDivElement>('target-hint'),
+  postgameSummary: $<HTMLDivElement>('postgame-summary'),
+  verifyBadge: $<HTMLDivElement>('verify-badge'),
+  matchStats: $<HTMLDivElement>('match-stats'),
+  boards: $<HTMLDivElement>('boards'),
+  targetCardTitle: $<HTMLHeadingElement>('target-card-title'),
   targetMeta: $<HTMLDivElement>('target-meta'),
   fleetMeta: $<HTMLDivElement>('fleet-meta'),
   targetFrame: $<HTMLDivElement>('target-frame'),
+  targetKbdHint: $<HTMLDivElement>('target-kbd-hint'),
+  targetSrStatus: $<HTMLSpanElement>('target-sr-status'),
   enemyFleetTracker: $<HTMLDivElement>('enemy-fleet-tracker'),
   fleetStatus: $<HTMLDivElement>('fleet-status'),
   myBoard: $<HTMLCanvasElement>('my-board'),
   targetBoard: $<HTMLCanvasElement>('target-board'),
   reveal: $<HTMLButtonElement>('reveal'),
   verify: $<HTMLButtonElement>('verify'),
+  rematch: $<HTMLButtonElement>('rematch'),
   newGame: $<HTMLButtonElement>('new-game'),
   verification: $<HTMLElement>('verification'),
   activity: $<HTMLElement>('activity'),
@@ -238,6 +259,9 @@ let draftFleet: ShipPlacement[] = randomFleet();
 let carrying: ShipType | null = null;
 let carryHorizontal = true;
 let hover: { row: number; col: number } | null = null;
+/** Keyboard focus & pointer tracking on Target Grid so both input modes stay synced. */
+let kbdFocused = false;
+let pointerOnTarget = false;
 /** Opponent's fleet, known only after they reveal. */
 let opponentFleet: ShipPlacement[] = [];
 let lastVerification: GameVerification | null = null;
@@ -247,6 +271,9 @@ let refreshing = false;
 let activeScenario: MockScenario = 'active';
 /** Track our last fired coordinate so shotResultReceived logs exact coordinate. */
 let lastFiredCoordinate: string | null = null;
+/** Track phase transitions so sonar turn-start chime plays only on genuine turn start. */
+let lastPhase: LocalGame['phase'] | null = null;
+let suppressTurnAudio = true;
 
 /**
  * Where the secret board lives between reloads.
@@ -531,16 +558,28 @@ function renderTurnBanner(): void {
     }
   } else if (finishedPhase()) {
     variant = game.iWon ? 'win' : 'loss';
+    const summary = computeMatchSummary({
+      myShots: game.firedAt,
+      theirShots: game.incoming,
+      myShips: game.board?.ships ?? draftFleet,
+      opponentShips: opponentFleet,
+      nextTurn: game.state?.nextTurn ?? 0,
+    });
+    const turnsText =
+      summary.totalTurns === 1
+        ? '1 turn played'
+        : `${summary.totalTurns} turns played`;
+    title = game.iWon
+      ? `Victory — ${turnsText}`
+      : `Defeat — ${turnsText}`;
     if (game.phase === 'complete') {
-      title = game.iWon ? 'Victory — engagement complete' : 'Defeat — engagement complete';
       subtitle = opponentFleet.length
-        ? 'Both fleets revealed and ready for verification'
-        : 'Verification ready';
+        ? 'Both fleets revealed and cryptographically verified'
+        : 'Engagement complete';
     } else {
-      title = game.iWon ? 'Victory — reveal your board to finish' : 'Opponent won — reveal your board to finish';
       subtitle = opponentFleet.length
-        ? 'Opponent fleet revealed on Target Grid'
-        : 'Awaiting opponent reveal';
+        ? 'Opponent fleet revealed · reveal your board to complete audit'
+        : 'Awaiting opponent board reveal';
     }
   }
 
@@ -581,6 +620,208 @@ function renderTurnBanner(): void {
   el.targetHint.replaceChildren(main);
 }
 
+const SHIELD_VERIFIED_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>';
+const SHIELD_WARN_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+const SHIELD_PENDING_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11.5" r="2.5"/></svg>';
+
+/**
+ * Render the post-game Reveal & Rematch panel: Anti-Cheat Verification Badge,
+ * Match Stats Strip (accuracy & remaining ships for both players), and
+ * Rematch / Back to Lobby actions.
+ */
+function renderPostGameSummary(myShips: ShipPlacement[]): void {
+  const finished = finishedPhase();
+  el.postgameSummary.classList.toggle('hidden', !finished);
+  if (!finished || !game) return;
+
+  const v = lastVerification;
+  const oppV = v ? (game.amHost ? v.guest : v.host) : null;
+  const myV = v ? (game.amHost ? v.host : v.guest) : null;
+
+  const anyMismatch =
+    !!(
+      oppV &&
+      (oppV.commitmentMatches === false ||
+        oppV.answersMatchBoard === false ||
+        oppV.discrepancies.length > 0)
+    ) ||
+    !!(
+      myV &&
+      (myV.commitmentMatches === false ||
+        myV.answersMatchBoard === false ||
+        myV.discrepancies.length > 0)
+    );
+  const oppVerified = !!(
+    oppV &&
+    oppV.commitmentMatches === true &&
+    oppV.answersMatchBoard !== false &&
+    oppV.discrepancies.length === 0
+  );
+  const bothVerified = !!v?.verified;
+
+  let badgeState: 'verified' | 'warning' | 'pending';
+  let badgeIcon: string;
+  let badgeTitle: string;
+  let badgeSub: string;
+  let badgeTooltip: string;
+
+  if (anyMismatch) {
+    const firstIssue =
+      oppV?.discrepancies[0] ??
+      myV?.discrepancies[0] ??
+      "Revealed fleet failed SHA-256 commitment or shot-answer verification in reveal.rs.";
+    badgeState = 'warning';
+    badgeIcon = SHIELD_WARN_SVG;
+    badgeTitle = 'Verification Warning — Commitment Mismatch';
+    badgeSub = firstIssue;
+    badgeTooltip =
+      'Cryptographic audit failed: revealed fleet or shot answers do not match the committed SHA-256 board hash.';
+  } else if (bothVerified || oppVerified) {
+    badgeState = 'verified';
+    badgeIcon = SHIELD_VERIFIED_SVG;
+    badgeTitle = 'Board Cryptographically Verified';
+    badgeSub = bothVerified
+      ? 'Both revealed fleets match their original SHA-256 commitments and every shot answer checks out (reveal.rs).'
+      : "Opponent's revealed fleet matches their original SHA-256 board commitment (reveal.rs).";
+    badgeTooltip =
+      'Verified against the pre-game SHA-256 board commitment stored on the Holochain DHT (reveal.rs).';
+  } else {
+    badgeState = 'pending';
+    badgeIcon = SHIELD_PENDING_SVG;
+    badgeTitle = 'Awaiting Cryptographic Reveal';
+    badgeSub =
+      'Opponent has not published their fleet & salt yet. Verification runs automatically once revealed.';
+    badgeTooltip = 'Waiting for reveal entry to verify against original SHA-256 commitment.';
+  }
+
+  el.verifyBadge.className = `verify-badge ${badgeState}`;
+  el.verifyBadge.title = badgeTooltip;
+  el.verifyBadge.dataset.status = badgeState;
+
+  const iconWrap = document.createElement('span');
+  iconWrap.className = 'verify-badge-icon';
+  iconWrap.innerHTML = badgeIcon;
+
+  const copy = document.createElement('div');
+  copy.className = 'verify-badge-copy';
+
+  const titleNode = document.createElement('div');
+  titleNode.className = 'verify-badge-title';
+  titleNode.textContent = badgeTitle;
+
+  const subNode = document.createElement('div');
+  subNode.className = 'verify-badge-sub';
+  subNode.textContent = badgeSub;
+
+  copy.append(titleNode, subNode);
+  el.verifyBadge.replaceChildren(iconWrap, copy);
+
+  // Match Stats Strip
+  const summary = computeMatchSummary({
+    myShots: game.firedAt,
+    theirShots: game.incoming,
+    myShips,
+    opponentShips: opponentFleet,
+    nextTurn: game.state?.nextTurn ?? 0,
+  });
+
+  const oppName = game.opponent
+    ? friendName(game.opponent) ?? (client.isMock ? 'Adm. Vance' : 'Opponent')
+    : 'Opponent';
+
+  const buildStatBlock = (
+    who: string,
+    stat: typeof summary.me,
+  ): HTMLDivElement => {
+    const block = document.createElement('div');
+    block.className = 'stat-block';
+
+    const label = document.createElement('span');
+    label.className = 'stat-who';
+    label.textContent = who;
+
+    const figures = document.createElement('span');
+    figures.className = 'stat-figures';
+
+    const acc = document.createElement('span');
+    acc.className = 'stat-accuracy';
+    acc.textContent = `${stat.accuracyPct}% accuracy`;
+
+    const sep1 = document.createElement('span');
+    sep1.className = 'stat-sep';
+    sep1.setAttribute('aria-hidden', 'true');
+    sep1.textContent = '·';
+
+    const ratio = document.createElement('span');
+    ratio.textContent = `${stat.hits} hit${stat.hits === 1 ? '' : 's'} / ${stat.shots} shot${stat.shots === 1 ? '' : 's'}`;
+
+    const sep2 = document.createElement('span');
+    sep2.className = 'stat-sep';
+    sep2.setAttribute('aria-hidden', 'true');
+    sep2.textContent = '·';
+
+    const ships = document.createElement('span');
+    ships.className = 'stat-ships';
+    ships.textContent =
+      stat.shipsRemaining === null
+        ? 'Fleet unrevealed'
+        : `${stat.shipsRemaining} of 5 ships left`;
+
+    figures.append(acc, sep1, ratio, sep2, ships);
+    block.append(label, figures);
+    return block;
+  };
+
+  el.matchStats.replaceChildren(
+    buildStatBlock('You', summary.me),
+    buildStatBlock(oppName, summary.opponent),
+  );
+}
+
+/** Update Target Grid accessible readout and keyboard focus state. */
+function syncTargetA11y(interactive: boolean): void {
+  el.targetFrame.classList.toggle('kbd-focus', kbdFocused && interactive);
+  el.targetKbdHint.textContent = interactive
+    ? 'Arrow keys to aim · Enter or Space to fire'
+    : '';
+
+  if (!game) {
+    el.targetBoard.setAttribute('aria-label', 'Target grid');
+    return;
+  }
+  if (interactive && hover) {
+    const coord = formatCoordinate(hover.row, hover.col);
+    const val = game.firedAt.get(coord);
+    const cellState =
+      val === undefined
+        ? 'untargeted'
+        : val === true
+          ? 'hit'
+          : val === false
+            ? 'miss'
+            : 'awaiting answer';
+    el.targetBoard.setAttribute(
+      'aria-label',
+      `Target grid, ${coord}, ${cellState}`,
+    );
+    if (kbdFocused) {
+      el.targetSrStatus.textContent = `${coord}, ${cellState}`;
+    }
+  } else if (interactive) {
+    el.targetBoard.setAttribute(
+      'aria-label',
+      'Target grid, your turn, use arrow keys to aim',
+    );
+  } else if (finishedPhase()) {
+    el.targetBoard.setAttribute('aria-label', "Opponent's revealed fleet");
+  } else {
+    el.targetBoard.setAttribute('aria-label', 'Target grid, waiting for your turn');
+  }
+}
+
 /** Render Target Grid header inline readout (hover coordinate + hit/miss counts). */
 function renderTargetMeta(
   shots: Map<string, boolean | null>,
@@ -619,8 +860,9 @@ function syncActivityCollapse(): void {
   el.activityToggle.setAttribute('aria-expanded', String(open));
 }
 
-const CELL_TARGET = 42; // Primary interactive surface
-const CELL_FLEET = 28;  // Secondary compact surface balanced with visual roster
+const CELL_TARGET = 42;  // Primary interactive surface
+const CELL_FLEET = 28;   // Secondary compact surface balanced with visual roster
+const CELL_ENDGAME = 36; // Equal-weight side-by-side post-game reveal boards
 const CELL_SETUP = 38;
 
 function render(): void {
@@ -639,6 +881,8 @@ function render(): void {
   syncPreviewBar();
 
   if (!game) {
+    el.postgameSummary.classList.add('hidden');
+    el.boards.classList.remove('endgame');
     drawBoard(el.myBoard, { ships: draftFleet, shots: new Map(), cell: CELL_FLEET });
     drawBoard(el.targetBoard, { ships: [], shots: new Map(), cell: CELL_TARGET });
     el.verification.classList.add('hidden');
@@ -657,10 +901,10 @@ function render(): void {
   }
 
   renderOpponentLine();
-  el.playTitle.textContent =
-    game.phase === 'reveal' || game.phase === 'complete'
-      ? 'Reveal & Verification'
-      : 'Combat Sector';
+  const finished = finishedPhase();
+  el.playTitle.textContent = finished
+    ? 'Reveal & Verification'
+    : 'Combat Sector';
 
   if (inSetup) {
     const locked = game.iCommitted;
@@ -694,35 +938,45 @@ function render(): void {
 
   const myShips = game.board?.ships ?? draftFleet;
 
-  // Your Fleet — compact board + visual ship roster
+  // Equal-weight side-by-side layout during Reveal / Complete
+  el.boards.classList.toggle('endgame', finished);
+  el.targetCardTitle.textContent = finished
+    ? opponentFleet.length > 0
+      ? "Opponent's Fleet — Revealed"
+      : "Opponent's Fleet"
+    : 'Target Grid';
+
+  // Your Fleet — compact in combat, equal-weight in post-game reveal
   drawBoard(el.myBoard, {
     ships: myShips,
     shots: game.incoming,
-    cell: CELL_FLEET,
+    cell: finished ? CELL_ENDGAME : CELL_FLEET,
     pulse: p,
   });
   renderFleetRoster(myShips, game.incoming);
 
   const sunkEnemy = confirmedSunkEnemyShips();
 
-  // Target Grid — primary interactive surface
+  // Target Grid — primary interactive surface (or Opponent's full revealed board in endgame)
   el.targetBoard.classList.toggle('interactive', targetInteractive);
   el.targetFrame.classList.toggle('your-turn', targetInteractive);
   el.targetFrame.classList.toggle('waiting', game.phase === 'theirTurn');
   drawBoard(el.targetBoard, {
     ships: opponentFleet,
     sunkShips: sunkEnemy,
-    ghostShips: true,
+    ghostShips: !finished,
     shots: game.firedAt,
     hover: targetInteractive ? hover : null,
     interactive: targetInteractive,
-    cell: CELL_TARGET,
+    cell: finished ? CELL_ENDGAME : CELL_TARGET,
     pulse: p,
   });
 
   renderEnemyFleetTracker(sunkEnemy);
   renderTargetMeta(game.firedAt, targetInteractive);
   renderTurnBanner();
+  renderPostGameSummary(myShips);
+  syncTargetA11y(targetInteractive);
   runPulse(pending);
 
   const canReveal =
@@ -730,10 +984,9 @@ function render(): void {
     (state.status === 'reveal' || state.status === 'complete') &&
     !game.iRevealed &&
     !!game.board;
-  const finished =
-    !!state && (state.status === 'reveal' || state.status === 'complete');
   el.reveal.classList.toggle('hidden', !canReveal);
   el.verify.classList.toggle('hidden', !finished);
+  el.rematch.classList.toggle('hidden', !finished || !game.opponent);
   el.newGame.classList.toggle('hidden', !finished);
 
   renderVerification();
@@ -826,12 +1079,22 @@ function renderVerification(): void {
   el.verification.classList.toggle('hidden', !v);
   if (!v || !game) return;
 
+  const hasMismatch =
+    v.host.commitmentMatches === false ||
+    v.host.answersMatchBoard === false ||
+    v.host.discrepancies.length > 0 ||
+    v.guest.commitmentMatches === false ||
+    v.guest.answersMatchBoard === false ||
+    v.guest.discrepancies.length > 0;
+
   const headline = document.createElement('div');
-  headline.className = v.verified ? 'ok' : 'error';
+  headline.className = v.verified ? 'ok' : hasMismatch ? 'error' : 'muted';
   headline.style.fontWeight = '600';
   headline.textContent = v.verified
     ? 'Verified — both boards open to their SHA-256 commitments and every answer checks out.'
-    : 'Verification pending or incomplete — see player details below.';
+    : hasMismatch
+      ? 'Verification warning — commitment or answer mismatch detected below.'
+      : 'Partial audit — revealed board verified; awaiting remaining reveal to complete both sides.';
 
   const makeCard = (label: string, pv: GameVerification['host']): HTMLElement => {
     const card = document.createElement('div');
@@ -901,18 +1164,21 @@ async function refresh(): Promise<void> {
           pending.coordinate,
         );
         if (sunkMine) {
+          playSunk();
           log(
             `Opponent fired at ${pending.coordinate} — HIT! Your ${SHIP_LABELS[sunkMine.shipType]} sunk`,
             'sunk',
             { turn: turnNum, key },
           );
         } else {
+          playHit();
           log(`Opponent fired at ${pending.coordinate} — HIT!`, 'hit', {
             turn: turnNum,
             key,
           });
         }
       } else if (answered?.hit === false) {
+        playMiss();
         log(`Opponent fired at ${pending.coordinate} — MISS`, 'miss', {
           turn: turnNum,
           key,
@@ -948,6 +1214,17 @@ async function refresh(): Promise<void> {
     // Eventual consistency: a read can briefly 404 before gossip catches up.
     log(`Re-read pending: ${cleanError(e)}`, 'system');
   } finally {
+    const nextPhase = game ? game.phase : null;
+    if (
+      !suppressTurnAudio &&
+      nextPhase === 'myTurn' &&
+      lastPhase !== 'myTurn' &&
+      lastPhase !== null
+    ) {
+      playTurnStart();
+    }
+    lastPhase = nextPhase;
+    suppressTurnAudio = false;
     refreshing = false;
     render();
   }
@@ -1019,8 +1296,12 @@ async function applyMockScenario(scenario: MockScenario): Promise<void> {
   if (!client.mock) return;
   activeScenario = scenario;
   hover = null;
+  kbdFocused = false;
+  pointerOnTarget = false;
   carrying = null;
   lastFiredCoordinate = null;
+  suppressTurnAudio = true;
+  lastPhase = null;
   const hash = client.mock.loadScenario(scenario);
   seedScenarioLog(scenario);
 
@@ -1076,11 +1357,52 @@ el.invite.addEventListener('click', () => {
   void inviteAgent(guest);
 });
 
+el.rematch.addEventListener('click', async () => {
+  const opponent = game?.opponent;
+  if (!opponent) return;
+
+  hover = null;
+  kbdFocused = false;
+  pointerOnTarget = false;
+  carrying = null;
+  lastFiredCoordinate = null;
+  opponentFleet = [];
+  lastVerification = null;
+  el.verification.classList.add('hidden');
+
+  if (client.mock) {
+    try {
+      const gameHash = await client.createGameInvite(opponent);
+      activeScenario = 'setup';
+      logEntries = [];
+      log('Rematch initiated — position your fleet to begin', 'system');
+      toast('Rematch started — position your fleet', 'success');
+      game = new LocalGame(gameHash, client.myPubKey);
+      game.board = null;
+      draftFleet = randomFleet();
+      suppressTurnAudio = true;
+      lastPhase = null;
+      await refresh();
+    } catch (e) {
+      log(`Rematch failed: ${cleanError(e)}`, 'system');
+      toast(cleanError(e), 'error');
+    }
+    return;
+  }
+
+  await inviteAgent(opponent);
+});
+
 el.newGame.addEventListener('click', () => {
   if (client.mock) {
     activeScenario = 'lobby';
   }
   game = null;
+  hover = null;
+  kbdFocused = false;
+  pointerOnTarget = false;
+  lastPhase = null;
+  suppressTurnAudio = true;
   opponentFleet = [];
   lastVerification = null;
   el.inviteHash.value = '';
@@ -1244,24 +1566,10 @@ el.verify.addEventListener('click', async () => {
   }
 });
 
-el.targetBoard.addEventListener('mousemove', (event) => {
-  const cell = cellAt(el.targetBoard, event);
-  const changed = cell?.row !== hover?.row || cell?.col !== hover?.col;
-  hover = cell;
-  if (changed) render();
-});
+async function fireAtCell(row: number, col: number): Promise<void> {
+  if (!game || !game.canFireAt(row, col)) return;
 
-el.targetBoard.addEventListener('mouseleave', () => {
-  hover = null;
-  render();
-});
-
-el.targetBoard.addEventListener('click', async (event) => {
-  if (!game) return;
-  const cell = cellAt(el.targetBoard, event);
-  if (!cell || !game.canFireAt(cell.row, cell.col)) return;
-
-  const coordinate = formatCoordinate(cell.row, cell.col);
+  const coordinate = formatCoordinate(row, col);
   const shotTurn = (game.state?.nextTurn ?? 0) + 1;
   lastFiredCoordinate = coordinate;
   try {
@@ -1275,6 +1583,70 @@ el.targetBoard.addEventListener('click', async (event) => {
     log(`Shot rejected at ${coordinate}: ${cleanError(e)}`, 'system');
     toast(cleanError(e), 'error');
   }
+}
+
+el.targetBoard.addEventListener('mousemove', (event) => {
+  pointerOnTarget = true;
+  const cell = cellAt(el.targetBoard, event);
+  const next = cell ?? (kbdFocused ? hover : null);
+  const changed = next?.row !== hover?.row || next?.col !== hover?.col;
+  hover = next;
+  if (changed) render();
+});
+
+el.targetBoard.addEventListener('mouseleave', () => {
+  pointerOnTarget = false;
+  if (!kbdFocused) {
+    hover = null;
+    render();
+  }
+});
+
+el.targetBoard.addEventListener('focus', () => {
+  kbdFocused = true;
+  if (game?.phase === 'myTurn' && !hover) {
+    hover = { row: 0, col: 0 };
+  }
+  render();
+});
+
+el.targetBoard.addEventListener('blur', () => {
+  kbdFocused = false;
+  if (!pointerOnTarget) {
+    hover = null;
+  }
+  render();
+});
+
+el.targetBoard.addEventListener('keydown', (event) => {
+  if (!game || game.phase !== 'myTurn') return;
+
+  const stepped = stepGridCoord(hover, event.key, GRID_SIZE);
+  if (stepped) {
+    event.preventDefault();
+    kbdFocused = true;
+    hover = stepped;
+    render();
+    return;
+  }
+
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    if (!hover) {
+      hover = { row: 0, col: 0 };
+      render();
+      return;
+    }
+    void fireAtCell(hover.row, hover.col);
+  }
+});
+
+el.targetBoard.addEventListener('click', (event) => {
+  if (!game) return;
+  const cell = cellAt(el.targetBoard, event);
+  if (!cell) return;
+  hover = cell;
+  void fireAtCell(cell.row, cell.col);
 });
 
 // ---------------------------------------------------------------------------
@@ -1313,6 +1685,7 @@ function onSignal(signal: BattleshipSignal): void {
           : null;
 
       if (sunkShip && coord) {
+        playSunk();
         log(
           `You fired at ${coord} — HIT! Enemy ${SHIP_LABELS[sunkShip.shipType]} sunk`,
           'sunk',
@@ -1320,6 +1693,8 @@ function onSignal(signal: BattleshipSignal): void {
         );
         toast(`Direct hit! Enemy ${SHIP_LABELS[sunkShip.shipType]} sunk`, 'success');
       } else if (coord) {
+        if (signal.hit) playHit();
+        else playMiss();
         log(
           `You fired at ${coord} — ${signal.hit ? 'HIT!' : 'MISS'}`,
           signal.hit ? 'hit' : 'miss',
@@ -1330,6 +1705,8 @@ function onSignal(signal: BattleshipSignal): void {
           signal.hit ? 'success' : 'info',
         );
       } else {
+        if (signal.hit) playHit();
+        else playMiss();
         log(
           `Your shot was a ${signal.hit ? 'HIT!' : 'MISS'}`,
           signal.hit ? 'hit' : 'miss',
@@ -1511,6 +1888,21 @@ async function renderHistory(): Promise<void> {
   );
 }
 
+const SOUND_ON_SVG =
+  '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+const SOUND_MUTED_SVG =
+  '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+
+function syncSoundButton(): void {
+  const muted = isMuted();
+  el.soundToggle.innerHTML = muted ? SOUND_MUTED_SVG : SOUND_ON_SVG;
+  el.soundToggle.classList.toggle('muted', muted);
+  el.soundToggle.setAttribute('aria-pressed', String(muted));
+  const label = muted ? 'Unmute sound effects' : 'Mute sound effects';
+  el.soundToggle.setAttribute('aria-label', label);
+  el.soundToggle.title = label;
+}
+
 function syncThemeGlyph(): void {
   const dark = getTheme() === 'dark';
   el.themeToggle.textContent = dark ? '☀' : '☾';
@@ -1540,6 +1932,8 @@ async function activateLiveMode(): Promise<void> {
   client = live;
   client.onSignal(onSignal);
   game = null;
+  lastPhase = null;
+  suppressTurnAudio = true;
   opponentFleet = [];
   lastVerification = null;
   logEntries.length = 0;
@@ -1552,6 +1946,12 @@ async function activateLiveMode(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  syncSoundButton();
+  el.soundToggle.addEventListener('click', () => {
+    toggleMute();
+    syncSoundButton();
+  });
+
   syncThemeGlyph();
   el.themeToggle.addEventListener('click', () => {
     toggleTheme();

@@ -174,6 +174,88 @@ export function summarizeShots(shots: Map<string, boolean | null>): {
   return { total: shots.size, hits, misses, pending };
 }
 
+export interface PlayerMatchStats {
+  hits: number;
+  shots: number;
+  accuracyPct: number;
+  shipsRemaining: number | null;
+}
+
+export interface MatchSummary {
+  totalTurns: number;
+  me: PlayerMatchStats;
+  opponent: PlayerMatchStats;
+}
+
+/**
+ * Compute post-game summary metrics (total turns, accuracy percentages, and
+ * remaining ships) for the Reveal & Rematch screen.
+ */
+export function computeMatchSummary(input: {
+  myShots: Map<string, boolean | null>;
+  theirShots: Map<string, boolean | null>;
+  myShips: ShipPlacement[];
+  opponentShips: ShipPlacement[];
+  nextTurn: number;
+}): MatchSummary {
+  const myStat = summarizeShots(input.myShots);
+  const oppStat = summarizeShots(input.theirShots);
+  const myResolved = myStat.hits + myStat.misses;
+  const oppResolved = oppStat.hits + oppStat.misses;
+
+  const myFleetSummary =
+    input.myShips.length > 0
+      ? computeFleetStatus(input.myShips, input.theirShots).afloatCount
+      : null;
+  const oppFleetSummary =
+    input.opponentShips.length > 0
+      ? computeFleetStatus(input.opponentShips, input.myShots).afloatCount
+      : null;
+
+  const totalTurns = Math.max(input.nextTurn, myStat.total + oppStat.total);
+
+  return {
+    totalTurns,
+    me: {
+      hits: myStat.hits,
+      shots: myResolved,
+      accuracyPct: myResolved > 0 ? Math.round((myStat.hits / myResolved) * 100) : 0,
+      shipsRemaining: myFleetSummary,
+    },
+    opponent: {
+      hits: oppStat.hits,
+      shots: oppResolved,
+      accuracyPct: oppResolved > 0 ? Math.round((oppStat.hits / oppResolved) * 100) : 0,
+      shipsRemaining: oppFleetSummary,
+    },
+  };
+}
+
+/**
+ * Move a 10x10 grid cursor via Arrow keys, clamped strictly to A0–J9 (0..9).
+ * Returns null if `key` is not an Arrow key.
+ */
+export function stepGridCoord(
+  current: { row: number; col: number } | null,
+  key: string,
+  gridSize = 10,
+): { row: number; col: number } | null {
+  const max = gridSize - 1;
+  const base = current ?? { row: 0, col: 0 };
+  switch (key) {
+    case 'ArrowUp':
+      return { row: Math.max(0, base.row - 1), col: base.col };
+    case 'ArrowDown':
+      return { row: Math.min(max, base.row + 1), col: base.col };
+    case 'ArrowLeft':
+      return { row: base.row, col: Math.max(0, base.col - 1) };
+    case 'ArrowRight':
+      return { row: base.row, col: Math.min(max, base.col + 1) };
+    default:
+      return null;
+  }
+}
+
 export type CombatLogKind = 'hit' | 'miss' | 'sunk' | 'fire' | 'incoming' | 'system';
 
 export interface CombatLogEntry {

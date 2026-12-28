@@ -73,6 +73,17 @@
   line-height: 1;
 }
 
+#sound-toggle {
+  color: var(--text-dim);
+}
+#sound-toggle.muted {
+  color: var(--text-faint);
+  border-color: var(--border);
+}
+#sound-toggle:not(.muted):hover {
+  color: var(--accent);
+}
+
 #mock-toggle.active {
   color: var(--accent);
   background: var(--accent-bg);
@@ -445,6 +456,170 @@ kbd {
   }
 }
 
+/* ============================ Post-Game Reveal & Rematch ============================ */
+
+.postgame-summary {
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 1rem 1.2rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.postgame-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.verify-badge {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.72rem;
+  padding: 0.62rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.verify-badge.verified {
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel-2));
+  border-color: color-mix(in srgb, var(--ok) 44%, var(--border));
+}
+
+.verify-badge.warning {
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel-2));
+  border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
+}
+
+.verify-badge.pending {
+  background: color-mix(in srgb, var(--warn) 9%, var(--panel-2));
+  border-color: color-mix(in srgb, var(--warn) 44%, var(--border));
+}
+
+.verify-badge-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  margin-top: 1px;
+}
+
+.verify-badge.verified .verify-badge-icon {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+}
+.verify-badge.warning .verify-badge-icon {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+.verify-badge.pending .verify-badge-icon {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+
+.verify-badge-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.verify-badge-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  color: var(--text);
+}
+.verify-badge.verified .verify-badge-title {
+  color: var(--ok);
+}
+.verify-badge.warning .verify-badge-title {
+  color: var(--danger);
+}
+.verify-badge.pending .verify-badge-title {
+  color: var(--warn);
+}
+
+.verify-badge-sub {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+.postgame-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.match-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.stat-block {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.52rem 0.78rem;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-who {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.stat-figures {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.stat-accuracy {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.stat-sep {
+  color: var(--border-strong);
+  user-select: none;
+}
+
+.stat-ships {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
 /* ============================ Balanced Two-Board Deck ============================ */
 
 .boards {
@@ -452,6 +627,10 @@ kbd {
   grid-template-columns: minmax(0, 1.25fr) minmax(330px, 0.9fr);
   gap: 1.25rem;
   align-items: start;
+}
+
+.boards.endgame {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .board-card {
@@ -530,8 +709,40 @@ canvas.interactive {
   border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
 }
+#target-frame.kbd-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+#target-board:focus {
+  outline: none;
+}
 #target-frame.waiting canvas {
   cursor: not-allowed;
+}
+
+.kbd-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  color: var(--text-faint);
+  text-align: center;
+}
+.kbd-hint:empty {
+  display: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ============================ Enemy Fleet Tracker ============================ */
@@ -946,7 +1157,11 @@ canvas.interactive {
 /* ============================ Responsive ============================ */
 
 @media (max-width: 980px) {
-  .boards {
+  .boards,
+  .boards.endgame {
+    grid-template-columns: 1fr;
+  }
+  .match-stats {
     grid-template-columns: 1fr;
   }
   .setup-grid {
@@ -964,11 +1179,19 @@ canvas.interactive {
 
 @media (max-width: 640px) {
   .app-header {
-    padding: 0.55rem 0.85rem;
-    gap: 0.45rem;
+    padding: 0.52rem 0.72rem;
+    gap: 0.35rem;
   }
   .app-header .zone {
-    gap: 0.4rem;
+    gap: 0.32rem;
+  }
+  .icon-btn {
+    min-width: 28px;
+    height: 28px;
+  }
+  #mock-toggle {
+    padding: 0.24rem 0.45rem;
+    font-size: 0.72rem;
   }
   .header-sep,
   .role-meta,
@@ -976,8 +1199,20 @@ canvas.interactive {
     display: none;
   }
   .agent {
-    padding: 0.2rem 0.42rem 0.2rem 0.28rem;
-    font-size: 0.75rem;
+    padding: 0.2rem 0.38rem 0.2rem 0.24rem;
+    font-size: 0.73rem;
+  }
+  .postgame-summary {
+    padding: 0.85rem;
+  }
+  .postgame-actions {
+    width: 100%;
+  }
+  .postgame-actions button {
+    flex: 1 1 auto;
+  }
+  .kbd-hint {
+    display: none;
   }
   .preview-bar-inner {
     padding: 0.45rem 0.85rem;
